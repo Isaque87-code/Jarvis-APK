@@ -26,6 +26,7 @@ public class JarvisService extends Service {
     private TextToSpeech voz;
     private boolean iniciado, encerrado;
     private int tentativas;
+    private PowerManager.WakeLock acordado;
 
     @Override
     public IBinder onBind(Intent i) { return null; }
@@ -34,6 +35,10 @@ public class JarvisService extends Service {
     public int onStartCommand(Intent i, int flags, int id) {
         if (iniciado) return START_NOT_STICKY;
         iniciado = true;
+        // Mantém o processador ativo com a tela apagada
+        acordado = getSystemService(PowerManager.class)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jarvis:escuta");
+        acordado.acquire();
         getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel("jarvis", "Jarvis", NotificationManager.IMPORTANCE_LOW));
         if (Build.VERSION.SDK_INT >= 30) {
@@ -219,6 +224,7 @@ public class JarvisService extends Service {
         parar();
         if (ouvido != null) ouvido.destroy();
         if (voz != null) voz.shutdown();
+        if (acordado != null && acordado.isHeld()) acordado.release();
         super.onDestroy();
     }
 }
