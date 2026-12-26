@@ -94,7 +94,7 @@ public class JarvisService extends Service {
         String ouvi = limpar(json.replaceAll("[{}\":]|partial|text", " "));
         if (ouvi.isEmpty()) return;
         mostrar("Ouvi: " + ouvi);
-        if (ouvi.matches("(?s).*\\b(jarvis|jarbas|jarves|javis)\\b.*")) {
+        if (ouvi.matches("(?s).*\\b(jarvis|jarbas|jarves|javis|jardim|charles|javis)\\b.*")) {
             parar();
             falar("Sim?", "sim");
         }
