@@ -143,6 +143,10 @@ public class JarvisService extends Service {
                         abrirApp("whatsapp");
                         return;
                     }
+                    if (limpar(opcao).matches(".*(e-?mail|gmail|imeil).*")) {
+                        abrirEmail();
+                        return;
+                    }
                 }
                 executar(limpar(f.get(0)));
             }
@@ -155,7 +159,7 @@ public class JarvisService extends Service {
         if (Build.VERSION.SDK_INT >= 33) {
             i.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS,
                     new ArrayList<>(Arrays.asList("WhatsApp", "abrir WhatsApp",
-                            "abrir zap", "abrir YouTube", "que horas são")));
+                            "abrir zap", "abrir email", "abrir YouTube", "que horas são")));
         }
         ouvido.startListening(i);
     }
@@ -185,6 +189,18 @@ public class JarvisService extends Service {
         }
         startActivity(pm.getLaunchIntentForPackage(achado.activityInfo.packageName));
         falar("Abrindo " + achado.loadLabel(pm), "fim");
+    }
+
+    private void abrirEmail() {
+        Intent email = Intent.makeMainSelectorActivity(
+                Intent.ACTION_MAIN, Intent.CATEGORY_APP_EMAIL);
+        email.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(email);
+            falar("Abrindo seu email", "fim");
+        } catch (android.content.ActivityNotFoundException e) {
+            falar("Não encontrei um aplicativo de email", "fim");
+        }
     }
 
     private String limpar(String t) {
