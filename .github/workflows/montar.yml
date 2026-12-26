@@ -42,6 +42,29 @@ jobs:
               implementation 'com.alphacephei:vosk-android:0.3.47'
           }
           EOF
+          mkdir -p src/main/res/drawable
+          cat > src/main/res/drawable/barras.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:strokeColor="#A78BFA" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M34,46L34,62" />
+              <path android:strokeColor="#C084FC" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M44,37L44,71" />
+              <path android:strokeColor="#F0ABFC" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M54,29L54,79" />
+              <path android:strokeColor="#FB923C" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M64,37L64,71" />
+              <path android:strokeColor="#FDBA74" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M74,46L74,62" />
+          </vector>
+          EOF
+          cat > src/main/res/drawable/fundo.xml <<'EOF'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+              <solid android:color="#1E0F35" />
+          </shape>
+          EOF
+          cat > src/main/res/drawable/icone.xml <<'EOF'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/fundo" />
+              <foreground android:drawable="@drawable/barras" />
+          </adaptive-icon>
+          EOF
           cat > src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -61,7 +84,7 @@ jobs:
                       <action android:name="android.speech.RecognitionService" />
                   </intent>
               </queries>
-              <application android:label="Jarvis" android:theme="@android:style/Theme.DeviceDefault">
+              <application android:label="Jarvis" android:icon="@drawable/icone" android:theme="@android:style/Theme.DeviceDefault">
                   <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
