@@ -15,7 +15,12 @@ jobs:
       - name: Preparar projeto
         run: |
           mkdir -p src/main/java/com/exemplo/jarvis
-          cp MainActivity.java src/main/java/com/exemplo/jarvis/
+          cp *.java src/main/java/com/exemplo/jarvis/
+          mkdir -p src/main/assets
+          curl -fL -o modelo.zip https://alphacephei.com/vosk/models/vosk-model-small-pt-0.3.zip
+          unzip -q modelo.zip
+          mv vosk-model-small-pt-0.3 src/main/assets/model-pt
+          echo pt-1 > src/main/assets/model-pt/uuid
           cat > settings.gradle <<'EOF'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
@@ -26,15 +31,24 @@ jobs:
           android {
               namespace 'com.exemplo.jarvis'
               compileSdk 35
-              defaultConfig { minSdk 26; targetSdk 35; versionCode 1; versionName '1.0' }
+              defaultConfig { minSdk 26; targetSdk 35; versionCode 3; versionName '3.0' }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
                   targetCompatibility JavaVersion.VERSION_17
               }
           }
+          dependencies {
+              implementation 'net.java.dev.jna:jna:5.13.0@aar'
+              implementation 'com.alphacephei:vosk-android:0.3.47'
+          }
           EOF
           cat > src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
               <queries>
                   <intent>
                       <action android:name="android.intent.action.MAIN" />
@@ -42,6 +56,9 @@ jobs:
                   </intent>
                   <intent>
                       <action android:name="android.intent.action.TTS_SERVICE" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.speech.RecognitionService" />
                   </intent>
               </queries>
               <application android:label="Jarvis" android:theme="@android:style/Theme.DeviceDefault">
@@ -51,6 +68,8 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
+                  <service android:name=".JarvisService" android:exported="false"
+                      android:foregroundServiceType="microphone" />
               </application>
           </manifest>
           EOF
