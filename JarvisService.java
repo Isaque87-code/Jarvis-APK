@@ -25,6 +25,7 @@ public class JarvisService extends Service {
     private SpeechRecognizer ouvido;
     private TextToSpeech voz;
     private boolean iniciado, encerrado;
+    private int tentativas;
 
     @Override
     public IBinder onBind(Intent i) { return null; }
@@ -46,7 +47,9 @@ public class JarvisService extends Service {
                 @Override public void onStart(String u) { }
                 @Override public void onError(String u) { fila.post(() -> vigiar()); }
                 @Override public void onDone(String u) {
-                    fila.post(() -> { if (u.equals("sim")) pedido(); else vigiar(); });
+                    fila.post(() -> { if (u.equals("sim")) { tentativas = 0; pedido(); }
+                        else if (u.equals("repetir")) pedido();
+                        else vigiar(); });
                 }
             });
         });
@@ -94,7 +97,7 @@ public class JarvisService extends Service {
         String ouvi = limpar(json.replaceAll("[{}\":]|partial|text", " "));
         if (ouvi.isEmpty()) return;
         mostrar("Ouvi: " + ouvi);
-        if (ouvi.matches("(?s).*\\b(jarvis|jarbas|jarves|javis|jardim|charles|javis)\\b.*")) {
+        if (ouvi.matches("(?s).*\\b(jarvis|jarbas|jarves|javis|jardim|charles)\\b.*")) {
             parar();
             falar("Sim?", "sim");
         }
@@ -123,19 +126,37 @@ public class JarvisService extends Service {
             @Override public void onPartialResults(Bundle b) { }
             @Override public void onEvent(int t, Bundle b) { }
             @Override public void onError(int erro) {
-                mostrar("Erro de voz " + erro);
-                vigiar();
+                // 6 = silêncio, 7 = não entendeu: dá mais uma chance
+                if ((erro == 6 || erro == 7) && tentativas++ < 1) {
+                    falar("Não entendi, repita.", "repetir");
+                } else {
+                    mostrar("Erro de voz " + erro);
+                    vigiar();
+                }
             }
             @Override public void onResults(Bundle r) {
                 ArrayList<String> f = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                if (f == null || f.isEmpty()) vigiar();
-                else executar(limpar(f.get(0)));
+                if (f == null || f.isEmpty()) { vigiar(); return; }
+                // Procura o WhatsApp em todas as versões que o Android entendeu
+                for (String opcao : f) {
+                    if (limpar(opcao).matches(".*(zap|whats|uats|wats|what's).*")) {
+                        abrirApp("whatsapp");
+                        return;
+                    }
+                }
+                executar(limpar(f.get(0)));
             }
         });
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR");
+        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
+        if (Build.VERSION.SDK_INT >= 33) {
+            i.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS,
+                    new ArrayList<>(Arrays.asList("WhatsApp", "abrir WhatsApp",
+                            "abrir zap", "abrir YouTube", "que horas são")));
+        }
         ouvido.startListening(i);
     }
 
@@ -145,7 +166,7 @@ public class JarvisService extends Service {
         } else if (p.contains("que horas")) {
             falar("Agora são " + new SimpleDateFormat("HH:mm", Locale.ROOT)
                     .format(new Date()), "fim");
-        } else falar("Ainda não sei fazer isso.", "fim");
+        } else falar("Ouvi " + p + ". Ainda não sei fazer isso.", "fim");
     }
 
     private void abrirApp(String nome) {
