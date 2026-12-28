@@ -13,11 +13,21 @@ import org.vosk.Model;
 import org.vosk.Recognizer;
 import org.vosk.android.SpeechService;
 import org.vosk.android.StorageService;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.text.SimpleDateFormat;
 import java.util.*;
 
 public class JarvisService extends Service {
+    private static final String MODELO_IA = "gemini-3.8-flash";
+    // Últimas perguntas e respostas, para entender a continuação da conversa
+    private final List<JSONObject> conversa = new ArrayList<>();
     private final Handler fila = new Handler(Looper.getMainLooper());
     private Model modelo;
     private Recognizer leitor;
@@ -144,16 +154,19 @@ public class JarvisService extends Service {
                 if (f == null || f.isEmpty()) { vigiar(); return; }
                 // Procura o WhatsApp em todas as versões que o Android entendeu
                 for (String opcao : f) {
-                    if (limpar(opcao).matches(".*(zap|whats|uats|wats|what's).*")) {
+                    // Só abre apps em pedidos de abrir ou frases bem curtas
+                    String o = limpar(opcao);
+                    if (!o.matches("(abrir|abre|abra) .*") && o.split(" ").length > 2) continue;
+                    if (o.matches(".*(zap|whats|uats|wats|what's).*")) {
                         abrirApp("whatsapp");
                         return;
                     }
-                    if (limpar(opcao).matches(".*(e-?mail|gmail|imeil).*")) {
+                    if (o.matches(".*(e-?mail|gmail|imeil).*")) {
                         abrirEmail();
                         return;
                     }
                 }
-                executar(limpar(f.get(0)));
+                executar(f.get(0));
             }
         });
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
@@ -169,13 +182,96 @@ public class JarvisService extends Service {
         ouvido.startListening(i);
     }
 
-    private void executar(String p) {
+    private void executar(String original) {
+        String p = limpar(original);
         if (p.matches("(abrir|abre|abra) .+")) {
             abrirApp(p.replaceFirst("(abrir|abre|abra) (o |a )?", ""));
-        } else if (p.contains("que horas")) {
+        } else if (p.matches("(me diz |diga )?que horas sao.*")) {
             falar("Agora são " + new SimpleDateFormat("HH:mm", Locale.ROOT)
                     .format(new Date()), "fim");
-        } else falar("Ouvi " + p + ". Ainda não sei fazer isso.", "fim");
+        } else perguntar(original);
+    }
+
+    // Envia a pergunta para a IA sem travar o app
+    private void perguntar(String pergunta) {
+        String chave = getSharedPreferences("jarvis", MODE_PRIVATE).getString("chave", "");
+        if (chave.isEmpty()) {
+            falar("Salve a chave da IA no aplicativo.", "fim");
+            return;
+        }
+        mostrar("Pensando...");
+        new Thread(() -> {
+            String resposta;
+            try {
+                resposta = consultar(chave, pergunta);
+            } catch (Exception e) {
+                resposta = "Não consegui falar com a inteligência artificial. " + e.getMessage();
+            }
+            String fala = resposta;
+            fila.post(() -> { if (!encerrado) falar(fala, "fim"); });
+        }).start();
+    }
+
+    private JSONObject mensagem(String papel, String texto) throws Exception {
+        return new JSONObject().put("role", papel).put("parts",
+                new JSONArray().put(new JSONObject().put("text", texto)));
+    }
+
+    private String consultar(String chave, String pergunta) throws Exception {
+        JSONObject nova = mensagem("user", pergunta);
+        JSONArray mensagens = new JSONArray();
+        for (JSONObject m : conversa) mensagens.put(m);
+        mensagens.put(nova);
+
+        String regras = "Você é Jarvis, um assistente de voz. Responda em português do Brasil, "
+                + "em até três frases, sem markdown, listas ou emojis. Se não souber, diga. "
+                + "Hoje é " + new SimpleDateFormat("dd/MM/yyyy", Locale.ROOT).format(new Date()) + ".";
+        JSONObject corpo = new JSONObject()
+                .put("systemInstruction", new JSONObject().put("parts",
+                        new JSONArray().put(new JSONObject().put("text", regras))))
+                .put("contents", mensagens)
+                // Pouco raciocínio para responder mais rápido
+                .put("generationConfig", new JSONObject().put("thinkingConfig",
+                        new JSONObject().put("thinkingLevel", "low")));
+
+        HttpURLConnection c = (HttpURLConnection) new URL(
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                        + MODELO_IA + ":generateContent").openConnection();
+        try {
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json");
+            c.setRequestProperty("x-goog-api-key", chave);
+            try (OutputStream saida = c.getOutputStream()) {
+                saida.write(corpo.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int codigo = c.getResponseCode();
+            if (codigo != 200) return "A inteligência artificial deu o erro " + codigo + ".";
+            String json;
+            try (InputStream entrada = c.getInputStream();
+                 Scanner s = new Scanner(entrada, "UTF-8").useDelimiter("\\A")) {
+                json = s.hasNext() ? s.next() : "";
+            }
+            JSONArray partes = new JSONObject(json).getJSONArray("candidates")
+                    .getJSONObject(0).getJSONObject("content").getJSONArray("parts");
+            StringBuilder texto = new StringBuilder();
+            for (int i = 0; i < partes.length(); i++) {
+                JSONObject parte = partes.getJSONObject(i);
+                if (!parte.optBoolean("thought")) texto.append(parte.optString("text"));
+            }
+            String resposta = texto.toString().replaceAll("[*#`_]", "").trim();
+            if (resposta.isEmpty()) return "Não recebi uma resposta.";
+            synchronized (conversa) {
+                conversa.add(nova);
+                conversa.add(mensagem("model", resposta));
+                while (conversa.size() > 10) conversa.remove(0);
+            }
+            return resposta;
+        } finally {
+            c.disconnect();
+        }
     }
 
     private void abrirApp(String nome) {
