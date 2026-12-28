@@ -2,6 +2,9 @@ package com.exemplo.jarvis;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.text.InputType;
+import android.widget.EditText;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Canvas;
@@ -47,6 +50,7 @@ public class MainActivity extends Activity {
                 liberarBateria();
             }
         });
+        botao(layout, "3. Chave da IA", this::pedirChave);
         botao(layout, "Desligar", () ->
                 stopService(new Intent(this, JarvisService.class)));
         setContentView(layout);
@@ -67,6 +71,24 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
         p.setMargins(0, 16, 0, 16);
         layout.addView(b, p);
+    }
+
+    // A chave fica guardada só no celular, fora do código
+    private void pedirChave() {
+        EditText campo = new EditText(this);
+        campo.setHint("Cole a chave do Gemini");
+        campo.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this)
+                .setTitle("Chave da IA")
+                .setView(campo)
+                .setPositiveButton("Salvar", (d, w) -> {
+                    String chave = campo.getText().toString().trim();
+                    if (!chave.isEmpty()) getSharedPreferences("jarvis", MODE_PRIVATE)
+                            .edit().putString("chave", chave).apply();
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
     }
 
     // Pede para o Android não pausar o Jarvis para poupar bateria
