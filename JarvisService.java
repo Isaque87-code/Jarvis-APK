@@ -23,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.text.SimpleDateFormat;
 import java.util.*;
+import java.util.function.Consumer;
 
 public class JarvisService extends Service {
     private static final String MODELO_IA = "gemini-3.8-flash";
@@ -37,13 +38,18 @@ public class JarvisService extends Service {
     private boolean iniciado, encerrado;
     private int tentativas;
     private PowerManager.WakeLock acordado;
+    private ChatFlutuante chat;
 
     @Override
     public IBinder onBind(Intent i) { return null; }
 
     @Override
     public int onStartCommand(Intent i, int flags, int id) {
-        if (iniciado) return START_NOT_STICKY;
+        if (iniciado) {
+            // Se a permissão foi dada depois, o botão aparece agora
+            chat.mostrar();
+            return START_NOT_STICKY;
+        }
         iniciado = true;
         // Mantém o processador ativo com a tela apagada
         acordado = getSystemService(PowerManager.class)
@@ -55,6 +61,13 @@ public class JarvisService extends Service {
             startForeground(1, aviso("Carregando..."),
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
         } else startForeground(1, aviso("Carregando..."));
+
+        // O chat funciona mesmo que o microfone ou o modelo de voz falhem
+        chat = new ChatFlutuante(this, texto ->
+                executar(texto, r -> {
+                    if (!encerrado) chat.adicionar("Jarvis", r);
+                }));
+        chat.mostrar();
 
         voz = new TextToSpeech(this, s -> {
             voz.setLanguage(new Locale("pt", "BR"));
@@ -154,19 +167,9 @@ public class JarvisService extends Service {
                 if (f == null || f.isEmpty()) { vigiar(); return; }
                 // Procura o WhatsApp em todas as versões que o Android entendeu
                 for (String opcao : f) {
-                    // Só abre apps em pedidos de abrir ou frases bem curtas
-                    String o = limpar(opcao);
-                    if (!o.matches("(abrir|abre|abra) .*") && o.split(" ").length > 2) continue;
-                    if (o.matches(".*(zap|whats|uats|wats|what's).*")) {
-                        abrirApp("whatsapp");
-                        return;
-                    }
-                    if (o.matches(".*(e-?mail|gmail|imeil).*")) {
-                        abrirEmail();
-                        return;
-                    }
+                    if (atalho(limpar(opcao), r2 -> falar(r2, "fim"))) return;
                 }
-                executar(f.get(0));
+                executar(f.get(0), r2 -> falar(r2, "fim"));
             }
         });
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
@@ -182,21 +185,31 @@ public class JarvisService extends Service {
         ouvido.startListening(i);
     }
 
-    private void executar(String original) {
+    // Abre WhatsApp ou email em pedidos de abrir ou frases bem curtas
+    private boolean atalho(String o, Consumer<String> saida) {
+        if (!o.matches("(abrir|abre|abra) .*") && o.split(" ").length > 2) return false;
+        if (o.matches(".*(zap|whats|uats|wats|what's).*")) abrirApp("whatsapp", saida);
+        else if (o.matches(".*(e-?mail|gmail|imeil).*")) abrirEmail(saida);
+        else return false;
+        return true;
+    }
+
+    private void executar(String original, Consumer<String> saida) {
         String p = limpar(original);
+        if (atalho(p, saida)) return;
         if (p.matches("(abrir|abre|abra) .+")) {
-            abrirApp(p.replaceFirst("(abrir|abre|abra) (o |a )?", ""));
+            abrirApp(p.replaceFirst("(abrir|abre|abra) (o |a )?", ""), saida);
         } else if (p.matches("(me diz |diga )?que horas sao.*")) {
-            falar("Agora são " + new SimpleDateFormat("HH:mm", Locale.ROOT)
-                    .format(new Date()), "fim");
-        } else perguntar(original);
+            saida.accept("Agora são " + new SimpleDateFormat("HH:mm", Locale.ROOT)
+                    .format(new Date()));
+        } else perguntar(original, saida);
     }
 
     // Envia a pergunta para a IA sem travar o app
-    private void perguntar(String pergunta) {
+    private void perguntar(String pergunta, Consumer<String> saida) {
         String chave = getSharedPreferences("jarvis", MODE_PRIVATE).getString("chave", "");
         if (chave.isEmpty()) {
-            falar("Salve a chave da IA no aplicativo.", "fim");
+            saida.accept("Salve a chave da IA no aplicativo.");
             return;
         }
         mostrar("Pensando...");
@@ -208,7 +221,7 @@ public class JarvisService extends Service {
                 resposta = "Não consegui falar com a inteligência artificial. " + e.getMessage();
             }
             String fala = resposta;
-            fila.post(() -> { if (!encerrado) falar(fala, "fim"); });
+            fila.post(() -> { if (!encerrado) saida.accept(fala); });
         }).start();
     }
 
@@ -220,7 +233,9 @@ public class JarvisService extends Service {
     private String consultar(String chave, String pergunta) throws Exception {
         JSONObject nova = mensagem("user", pergunta);
         JSONArray mensagens = new JSONArray();
-        for (JSONObject m : conversa) mensagens.put(m);
+        synchronized (conversa) {
+            for (JSONObject m : conversa) mensagens.put(m);
+        }
         mensagens.put(nova);
 
         String regras = "Você é Jarvis, um assistente de voz. Responda em português do Brasil, "
@@ -274,7 +289,7 @@ public class JarvisService extends Service {
         }
     }
 
-    private void abrirApp(String nome) {
+    private void abrirApp(String nome, Consumer<String> saida) {
         PackageManager pm = getPackageManager();
         Intent filtro = new Intent(Intent.ACTION_MAIN);
         filtro.addCategory(Intent.CATEGORY_LAUNCHER);
@@ -285,22 +300,24 @@ public class JarvisService extends Service {
             if (achado == null && rotulo.contains(nome)) achado = app;
         }
         if (achado == null) {
-            falar("Não encontrei o aplicativo " + nome, "fim");
+            saida.accept("Não encontrei o aplicativo " + nome);
             return;
         }
         startActivity(pm.getLaunchIntentForPackage(achado.activityInfo.packageName));
-        falar("Abrindo " + achado.loadLabel(pm), "fim");
+        chat.fechar();
+        saida.accept("Abrindo " + achado.loadLabel(pm));
     }
 
-    private void abrirEmail() {
+    private void abrirEmail(Consumer<String> saida) {
         Intent email = Intent.makeMainSelectorActivity(
                 Intent.ACTION_MAIN, Intent.CATEGORY_APP_EMAIL);
         email.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             startActivity(email);
-            falar("Abrindo seu email", "fim");
+            chat.fechar();
+            saida.accept("Abrindo seu email");
         } catch (android.content.ActivityNotFoundException e) {
-            falar("Não encontrei um aplicativo de email", "fim");
+            saida.accept("Não encontrei um aplicativo de email");
         }
     }
 
@@ -317,6 +334,7 @@ public class JarvisService extends Service {
     @Override
     public void onDestroy() {
         encerrado = true;
+        if (chat != null) chat.remover();
         parar();
         if (ouvido != null) ouvido.destroy();
         if (voz != null) voz.shutdown();
